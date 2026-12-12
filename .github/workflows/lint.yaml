@@ -2,42 +2,54 @@ name: Lint
 
 on:
   push:
-    branches:
-      - main
+    branches: [main]
   pull_request:
-    branches:
-      - main
+    branches: [main]
 
 jobs:
   ci:
-    runs-on: ${{ matrix.os }}
-
-    strategy:
-      matrix:
-        os: [ubuntu-latest]
-        node: [lts/*]
+    runs-on: ubuntu-latest
 
     steps:
       - name: Checkout
-        uses: actions/checkout@master
+        uses: actions/checkout@v4
 
-      - name: Setup node env
-        uses: actions/setup-node@v3
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
         with:
-          node-version: ${{ matrix.node }}
-          cache: yarn
+          node-version: '24'
+
+      - name: Enable the project's Yarn version
+        run: corepack enable
 
       - name: Install dependencies
         run: yarn install --immutable
 
-      - name: Run hardhat node, deploy contracts (& generate contracts typescript output)
-        run: yarn chain & yarn deploy
+      - name: Run Hardhat tests
+        run: yarn hardhat:test
 
-      - name: Run nextjs lint
+      - name: Deploy BlockVote to a local Hardhat node
+        run: |
+          yarn chain > hardhat-node.log 2>&1 &
+          chain_pid=$!
+          trap 'kill "$chain_pid" 2>/dev/null || true' EXIT
+          for attempt in {1..30}; do
+            if curl --fail --silent --max-time 1 -H 'Content-Type: application/json' \
+              --data '{"jsonrpc":"2.0","method":"eth_chainId","params":[],"id":1}' \
+              http://127.0.0.1:8545 | grep -q '"0x7a69"'; then
+              yarn deploy --tags BlockVote
+              exit
+            fi
+            sleep 1
+          done
+          cat hardhat-node.log
+          exit 1
+
+      - name: Run Next.js lint
         run: yarn next:lint --max-warnings=0
 
-      - name: Check typings on nextjs
+      - name: Check Next.js types
         run: yarn next:check-types
 
-      - name: Run hardhat lint
+      - name: Run Hardhat lint
         run: yarn hardhat:lint --max-warnings=0
